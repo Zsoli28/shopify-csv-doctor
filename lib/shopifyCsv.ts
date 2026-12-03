@@ -263,47 +263,117 @@ function normalizePrice(raw: string): string {
   return Number.isFinite(num) && num >= 0 ? num.toFixed(2) : trimmed;
 }
 
+export interface CsvChange {
+  row: number; // 1-based data row
+  column: string;
+  oldValue: string;
+  newValue: string;
+  changeType: 'HANDLE' | 'PRICE' | 'WHITESPACE';
+  description: string;
+}
+
+export interface AutoFixOptions {
+  fixHandles: boolean;
+  fixPrices: boolean;
+  trimWhitespace: boolean;
+}
+
 /**
- * Pro Auto-Fix: generates missing Handles, normalizes prices, trims cell values.
+ * Pro Auto-Fix: generates missing Handles, normalizes prices, trims cell values, and tracks all changes for Diff Preview.
  */
-export function autoFixShopifyCsv(headers: string[], rows: Record<string, string>[]): {
+export function autoFixShopifyCsv(
+  headers: string[],
+  rows: Record<string, string>[],
+  options: AutoFixOptions = { fixHandles: true, fixPrices: true, trimWhitespace: true }
+): {
   fixedRows: Record<string, string>[];
   fixesApplied: number;
+  changes: CsvChange[];
   csv: string;
 } {
+  const changes: CsvChange[] = [];
   let fixesApplied = 0;
   let lastHandle = '';
 
   const fixedRows = rows.map((row, idx) => {
-    const next: Record<string, string> = {};
-    for (const h of headers) {
-      const val = row[h] ?? '';
-      const trimmed = val.trim();
-      if (trimmed !== val) fixesApplied++;
-      next[h] = trimmed;
+    const rowNum = idx + 1;
+    const next: Record<string, string> = { ...row };
+
+    // 1. Whitespace trimming
+    if (options.trimWhitespace) {
+      for (const h of headers) {
+        const val = row[h] ?? '';
+        const trimmed = val.trim();
+        if (trimmed !== val) {
+          changes.push({
+            row: rowNum,
+            column: h,
+            oldValue: val,
+            newValue: trimmed,
+            changeType: 'WHITESPACE',
+            description: `Trimmed whitespace in "${h}"`,
+          });
+          fixesApplied++;
+          next[h] = trimmed;
+        }
+      }
     }
 
-    if (headers.includes('Handle')) {
-      if (!next['Handle']) {
-        const fromTitle = next['Title'] ? slugifyHandle(next['Title']) : '';
-        next['Handle'] = fromTitle || lastHandle || `product-${idx + 1}`;
+    // 2. Handle fixing / generation
+    if (options.fixHandles && headers.includes('Handle')) {
+      const currentHandle = next['Handle'] ?? '';
+      const title = next['Title'] ?? '';
+      let newHandle = currentHandle;
+
+      if (!currentHandle.trim()) {
+        const fromTitle = title ? slugifyHandle(title) : '';
+        newHandle = fromTitle || lastHandle || `product-${rowNum}`;
+        changes.push({
+          row: rowNum,
+          column: 'Handle',
+          oldValue: currentHandle,
+          newValue: newHandle,
+          changeType: 'HANDLE',
+          description: `Generated missing Handle from Title / sequence`,
+        });
         fixesApplied++;
       } else {
-        const slugged = slugifyHandle(next['Handle']);
-        if (slugged && slugged !== next['Handle']) {
-          next['Handle'] = slugged;
+        const slugged = slugifyHandle(currentHandle);
+        if (slugged && slugged !== currentHandle) {
+          newHandle = slugged;
+          changes.push({
+            row: rowNum,
+            column: 'Handle',
+            oldValue: currentHandle,
+            newValue: newHandle,
+            changeType: 'HANDLE',
+            description: `Normalized Handle to lowercase kebab-case`,
+          });
           fixesApplied++;
         }
       }
-      lastHandle = next['Handle'];
+      next['Handle'] = newHandle;
+      lastHandle = newHandle;
     }
 
-    for (const priceCol of ['Variant Price', 'Variant Compare At Price']) {
-      if (headers.includes(priceCol) && next[priceCol]) {
-        const norm = normalizePrice(next[priceCol]);
-        if (norm !== next[priceCol]) {
-          next[priceCol] = norm;
-          fixesApplied++;
+    // 3. Price normalization
+    if (options.fixPrices) {
+      for (const priceCol of ['Variant Price', 'Variant Compare At Price']) {
+        if (headers.includes(priceCol) && next[priceCol]) {
+          const raw = next[priceCol];
+          const norm = normalizePrice(raw);
+          if (norm !== raw) {
+            changes.push({
+              row: rowNum,
+              column: priceCol,
+              oldValue: raw,
+              newValue: norm,
+              changeType: 'PRICE',
+              description: `Normalized ${priceCol} ("${raw}" -> "${norm}")`,
+            });
+            fixesApplied++;
+            next[priceCol] = norm;
+          }
         }
       }
     }
@@ -314,6 +384,7 @@ export function autoFixShopifyCsv(headers: string[], rows: Record<string, string
   return {
     fixedRows,
     fixesApplied,
+    changes,
     csv: Papa.unparse({ fields: headers, data: fixedRows }),
   };
 }

@@ -29,6 +29,8 @@ import {
   SAMPLE_BROKEN_SHOPIFY_CSV,
   type DecodedCsvResult,
   type DiagnosticResult,
+  type CsvChange,
+  type AutoFixOptions,
 } from './lib/shopifyCsv';
 
 type ActiveTab = 'diagnostics' | 'mapping' | 'images' | 'json';
@@ -81,6 +83,20 @@ export default function App() {
   // Image Checker state
   const [imageResults, setImageResults] = useState<ImageStatus[] | null>(null);
   const [imageCheckLoading, setImageCheckLoading] = useState<boolean>(false);
+
+  // Auto-Fix & Diff Preview state (Reddit feedback feature)
+  const [autoFixOptions, setAutoFixOptions] = useState<AutoFixOptions>({
+    fixHandles: false, // Default false to protect existing Shopify handle matching per Reddit feedback
+    fixPrices: true,
+    trimWhitespace: true,
+  });
+  const [changePreview, setChangePreview] = useState<{
+    fixedRows: Record<string, string>[];
+    fixesApplied: number;
+    changes: CsvChange[];
+    csv: string;
+  } | null>(null);
+  const [showPreviewModal, setShowPreviewModal] = useState<boolean>(false);
 
   // Verify Stripe session on return from Checkout
   useEffect(() => {
@@ -238,9 +254,27 @@ export default function App() {
       handleUnlockPro();
       return;
     }
-    const fixed = autoFixShopifyCsv(diag.headers, diag.rows);
+    const fixed = autoFixShopifyCsv(diag.headers, diag.rows, autoFixOptions);
     downloadTextFile(fixed.csv, `${fileName || 'shopify'}-fixed.csv`, 'text/csv;charset=utf-8;');
     setStatusMessage(`Auto-fixed ${fixed.fixesApplied} issues and downloaded clean Shopify CSV.`);
+  };
+
+  const handlePreviewChanges = () => {
+    if (!diag) return;
+    if (!isPro) {
+      handleUnlockPro();
+      return;
+    }
+    const result = autoFixShopifyCsv(diag.headers, diag.rows, autoFixOptions);
+    setChangePreview(result);
+    setShowPreviewModal(true);
+  };
+
+  const handleDownloadFromPreview = () => {
+    if (!changePreview) return;
+    downloadTextFile(changePreview.csv, `${fileName || 'shopify'}-cleaned-approved.csv`, 'text/csv;charset=utf-8;');
+    setStatusMessage(`Approved and downloaded CSV with ${changePreview.fixesApplied} changes applied.`);
+    setShowPreviewModal(false);
   };
 
   const handleExportMappedCsv = () => {
@@ -380,8 +414,11 @@ export default function App() {
                 <Button onClick={handleDownloadFreeCleanCsv} variant="secondary" icon={<Download size={15} />}>
                   Download UTF-8 CSV (Free)
                 </Button>
-                <Button onClick={handleProAutoFixAndDownload} variant="primary" icon={<Wand2 size={15} />}>
-                  {isPro ? 'Auto-Fix & Export' : 'Pro Auto-Fix ($29)'}
+                <Button onClick={handlePreviewChanges} variant="secondary" icon={<Wand2 size={15} />}>
+                  {isPro ? 'Review Fixes & Diff' : 'Pro Preview ($29)'}
+                </Button>
+                <Button onClick={handleProAutoFixAndDownload} variant="primary" icon={<Download size={15} />}>
+                  {isPro ? 'Auto-Fix & Download' : 'Pro Auto-Fix ($29)'}
                 </Button>
               </div>
             </div>
@@ -412,6 +449,53 @@ export default function App() {
             {/* Tab 1: Diagnostic Preview */}
             {activeTab === 'diagnostics' && (
               <div className="p-4 md:p-6 space-y-4">
+                {/* Reddit Feedback Auto-Fix Safety Panel */}
+                <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-4 space-y-3">
+                  <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                    <div>
+                      <h3 className="text-sm font-semibold text-emerald-900 flex items-center gap-2">
+                        <ShieldCheck size={16} className="text-[#008060]" />
+                        Auto-Fix & Handle Protection Settings (Reddit Feedback)
+                      </h3>
+                      <p className="text-xs text-emerald-700 mt-0.5">
+                        Product Handles are protected by default so Shopify matches existing products correctly without creating accidental duplicates.
+                      </p>
+                    </div>
+                    <Button onClick={handlePreviewChanges} variant="primary" icon={<Wand2 size={14} />}>
+                      Preview Changes & Diff
+                    </Button>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+                    <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer bg-white p-2.5 rounded-lg border border-emerald-200">
+                      <input
+                        type="checkbox"
+                        checked={autoFixOptions.trimWhitespace}
+                        onChange={(e) => setAutoFixOptions({ ...autoFixOptions, trimWhitespace: e.target.checked })}
+                        className="rounded text-[#008060] focus:ring-[#008060]"
+                      />
+                      Trim Whitespace & Headers
+                    </label>
+                    <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer bg-white p-2.5 rounded-lg border border-emerald-200">
+                      <input
+                        type="checkbox"
+                        checked={autoFixOptions.fixPrices}
+                        onChange={(e) => setAutoFixOptions({ ...autoFixOptions, fixPrices: e.target.checked })}
+                        className="rounded text-[#008060] focus:ring-[#008060]"
+                      />
+                      Normalize Prices ($24,99 &rarr; 24.99)
+                    </label>
+                    <label className="flex items-center gap-2 text-xs font-medium text-amber-800 cursor-pointer bg-amber-50 p-2.5 rounded-lg border border-amber-200">
+                      <input
+                        type="checkbox"
+                        checked={autoFixOptions.fixHandles}
+                        onChange={(e) => setAutoFixOptions({ ...autoFixOptions, fixHandles: e.target.checked })}
+                        className="rounded text-amber-600 focus:ring-amber-500"
+                      />
+                      <span>Auto-Slugify Handles ⚠️</span>
+                    </label>
+                  </div>
+                </div>
+
                 {diag.issues.length > 0 && (
                   <div className="bg-red-50/70 border border-red-200 rounded-xl p-4">
                     <h3 className="text-sm font-semibold text-red-900 mb-2 flex items-center gap-2">
@@ -574,6 +658,100 @@ export default function App() {
           </div>
         )}
       </div>
+
+      {/* Change Preview & Diff Modal */}
+      {showPreviewModal && changePreview && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-3xl w-full max-h-[85vh] flex flex-col shadow-2xl overflow-hidden border border-slate-200">
+            {/* Modal Header */}
+            <div className="p-5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+              <div>
+                <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+                  <Wand2 size={20} className="text-[#008060]" />
+                  Auto-Fix Change Preview & Diff Approval
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Reviewing {changePreview.fixesApplied} proposed changes before exporting your Shopify CSV.
+                </p>
+              </div>
+              <button
+                onClick={() => setShowPreviewModal(false)}
+                className="text-slate-400 hover:text-slate-700 p-2 rounded-lg hover:bg-slate-200/60 transition-colors"
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="p-6 overflow-y-auto space-y-4 flex-1">
+              <div className="bg-amber-50 border border-amber-200 rounded-xl p-3.5 text-xs text-amber-800 flex items-start gap-2.5">
+                <AlertCircle size={16} className="text-amber-600 shrink-0 mt-0.5" />
+                <div>
+                  <span className="font-semibold">Reddit Feedback Feature:</span> Product handles are {autoFixOptions.fixHandles ? 'being auto-slugified' : 'protected (unchanged to preserve Shopify product matching)'}. Review every change below.
+                </div>
+              </div>
+
+              {changePreview.changes.length === 0 ? (
+                <div className="text-center py-12 text-slate-500">
+                  <Check size={40} className="mx-auto text-emerald-500 mb-2" />
+                  <p className="font-medium text-slate-800">No fixes needed! Your CSV is already clean.</p>
+                </div>
+              ) : (
+                <div className="border border-slate-200 rounded-xl overflow-hidden">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="bg-slate-100 text-slate-700 text-xs font-semibold border-b border-slate-200">
+                        <th className="p-3">Row</th>
+                        <th className="p-3">Column</th>
+                        <th className="p-3">Before (Original)</th>
+                        <th className="p-3">After (Proposed Fix)</th>
+                        <th className="p-3">Type</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-xs font-mono">
+                      {changePreview.changes.map((c, i) => (
+                        <tr key={i} className="hover:bg-slate-50">
+                          <td className="p-3 text-slate-500 font-semibold">#{c.row}</td>
+                          <td className="p-3 font-medium text-slate-800">{c.column}</td>
+                          <td className="p-3 text-red-600 bg-red-50/55 max-w-[150px] truncate" title={c.oldValue}>
+                            {c.oldValue || '(empty)'}
+                          </td>
+                          <td className="p-3 text-emerald-700 bg-emerald-50/55 max-w-[150px] truncate font-semibold" title={c.newValue}>
+                            {c.newValue}
+                          </td>
+                          <td className="p-3">
+                            <span className={`px-2 py-0.5 rounded text-[10px] font-sans font-semibold ${
+                              c.changeType === 'HANDLE' ? 'bg-amber-100 text-amber-800' :
+                              c.changeType === 'PRICE' ? 'bg-blue-100 text-blue-800' : 'bg-slate-200 text-slate-700'
+                            }`}>
+                              {c.changeType}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            {/* Modal Footer */}
+            <div className="p-4 border-t border-slate-200 bg-slate-50 flex items-center justify-between">
+              <span className="text-xs text-slate-500 font-medium">
+                {changePreview.fixesApplied} total modifications ready.
+              </span>
+              <div className="flex gap-2">
+                <Button onClick={() => setShowPreviewModal(false)} variant="secondary">
+                  Cancel
+                </Button>
+                <Button onClick={handleDownloadFromPreview} variant="primary" icon={<Download size={15} />}>
+                  Approve & Download Clean CSV
+                </Button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Footer */}
       <footer className="mt-8 text-center text-slate-400 text-sm mb-4">
