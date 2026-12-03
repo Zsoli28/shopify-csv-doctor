@@ -84,9 +84,9 @@ export default function App() {
   const [imageResults, setImageResults] = useState<ImageStatus[] | null>(null);
   const [imageCheckLoading, setImageCheckLoading] = useState<boolean>(false);
 
-  // Auto-Fix & Diff Preview state (Reddit feedback feature)
+  // Auto-Fix & Diff Preview state
   const [autoFixOptions, setAutoFixOptions] = useState<AutoFixOptions>({
-    fixHandles: false, // Default false to protect existing Shopify handle matching per Reddit feedback
+    fixHandles: false, // Default false to protect existing Shopify handle matching
     fixPrices: true,
     trimWhitespace: true,
   });
@@ -261,10 +261,6 @@ export default function App() {
 
   const handlePreviewChanges = () => {
     if (!diag) return;
-    if (!isPro) {
-      handleUnlockPro();
-      return;
-    }
     const result = autoFixShopifyCsv(diag.headers, diag.rows, autoFixOptions);
     setChangePreview(result);
     setShowPreviewModal(true);
@@ -272,6 +268,10 @@ export default function App() {
 
   const handleDownloadFromPreview = () => {
     if (!changePreview) return;
+    if (!isPro) {
+      handleUnlockPro();
+      return;
+    }
     downloadTextFile(changePreview.csv, `${fileName || 'shopify'}-cleaned-approved.csv`, 'text/csv;charset=utf-8;');
     setStatusMessage(`Approved and downloaded CSV with ${changePreview.fixesApplied} changes applied.`);
     setShowPreviewModal(false);
@@ -449,13 +449,13 @@ export default function App() {
             {/* Tab 1: Diagnostic Preview */}
             {activeTab === 'diagnostics' && (
               <div className="p-4 md:p-6 space-y-4">
-                {/* Reddit Feedback Auto-Fix Safety Panel */}
+                {/* Auto-Fix Safety Panel */}
                 <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-4 space-y-3">
                   <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
                     <div>
                       <h3 className="text-sm font-semibold text-emerald-900 flex items-center gap-2">
                         <ShieldCheck size={16} className="text-[#008060]" />
-                        Auto-Fix & Handle Protection Settings (Reddit Feedback)
+                        Auto-Fix & Handle Protection Settings
                       </h3>
                       <p className="text-xs text-emerald-700 mt-0.5">
                         Product Handles are protected by default so Shopify matches existing products correctly without creating accidental duplicates.
@@ -687,7 +687,7 @@ export default function App() {
               <div className="bg-amber-50 border border-amber-200 rounded-xl p-3.5 text-xs text-amber-800 flex items-start gap-2.5">
                 <AlertCircle size={16} className="text-amber-600 shrink-0 mt-0.5" />
                 <div>
-                  <span className="font-semibold">Reddit Feedback Feature:</span> Product handles are {autoFixOptions.fixHandles ? 'being auto-slugified' : 'protected (unchanged to preserve Shopify product matching)'}. Review every change below.
+                  <span className="font-semibold">Safety Notice:</span> Product handles are {autoFixOptions.fixHandles ? 'being auto-slugified' : 'protected (unchanged to preserve Shopify product matching)'}. Review every change below.
                 </div>
               </div>
 
